@@ -19,9 +19,11 @@ Four tasks, in order:
                                    is NOT bounded to the window the same
                                    way (see its own docstring).
   4. prune_raw_payloads         — keeps soccer_raw_payloads from growing
-                                   without bound, while still preserving
-                                   a small amount of history for
-                                   debugging (see its own docstring).
+                                   without bound: 3 snapshots per match
+                                   for match_details/match_events, 1 per
+                                   competition for the 'matches'
+                                   calendar payloads (see its own
+                                   docstring).
 
 Refresh policy. Any single snapshot of a match may be incomplete — a
 /live payload captured mid-shootout is the known example — so a match is
@@ -531,13 +533,20 @@ def parse_finished_match_details():
 # ── TASK 4 — PRUNE RAW PAYLOAD HISTORY (local, free) ──────────────────────────
 
 RAW_PAYLOAD_RETENTION_COUNT = 3
+RAW_PAYLOAD_RETENTION_COUNT_MATCHES = 1
 
 
 def prune_raw_payloads():
     """
-    Keeps only the RAW_PAYLOAD_RETENTION_COUNT most recent rows per
-    (endpoint, fifa_competition_id, fifa_match_id) group in
-    soccer_raw_payloads, deleting older snapshots.
+    Prunes older snapshots from soccer_raw_payloads, keeping the most
+    recent N rows per (endpoint, fifa_competition_id, fifa_match_id)
+    group, where N depends on the endpoint:
+      - endpoint = 'matches' (the per-competition calendar payloads):
+        RAW_PAYLOAD_RETENTION_COUNT_MATCHES (1). These are large, can be
+        rebuilt from FIFA on demand, and the normalized soccer_matches
+        rows already hold everything parsed from them.
+      - every other endpoint (match_details, match_events, ...):
+        RAW_PAYLOAD_RETENTION_COUNT (3).
 
     ADDED 2026-09-18: this table was growing without bound — every
     reprocessing of a match added a new row instead of replacing the old
@@ -545,13 +554,15 @@ def prune_raw_payloads():
     that WORSE, not better, since matches inside the rolling window now
     get refetched on every run instead of once ever.
 
-    This PRUNES, it does not collapse to a single row per group — losing
-    all history would remove exactly what made two real issues
-    diagnosable in practice (a match_events payload going from empty to
-    populated across separate pulls; a goals discrepancy resolved by
-    comparing snapshots over time). RAW_PAYLOAD_RETENTION_COUNT is
-    deliberately small but not 1, as the balance between bounding
-    growth and keeping that value.
+    This PRUNES, it does not collapse to a single row per group for the
+    per-match endpoints — losing all history would remove exactly what
+    made two real issues diagnosable in practice (a match_events payload
+    going from empty to populated across separate pulls; a goals
+    discrepancy resolved by comparing snapshots over time).
+    RAW_PAYLOAD_RETENTION_COUNT is deliberately small but not 1, as the
+    balance between bounding growth and keeping that value. The
+    'matches' calendar payloads are the exception (see above): nothing
+    has needed their history.
 
     fifa_match_id is NULL for the "matches" (calendar page) endpoint —
     COALESCE'd to '' so those rows group correctly per competition
@@ -562,20 +573,21 @@ def prune_raw_payloads():
         DELETE FROM soccer_raw_payloads
         WHERE id IN (
             SELECT id FROM (
-                SELECT id, ROW_NUMBER() OVER (
+                SELECT id, endpoint, ROW_NUMBER() OVER (
                     PARTITION BY endpoint, fifa_competition_id, COALESCE(fifa_match_id, '')
                     ORDER BY fetched_at DESC
                 ) AS rn
                 FROM soccer_raw_payloads
             ) ranked
-            WHERE rn > %s
+            WHERE rn > CASE WHEN endpoint = 'matches' THEN %s ELSE %s END
         )
         """,
-        (RAW_PAYLOAD_RETENTION_COUNT,),
+        (RAW_PAYLOAD_RETENTION_COUNT_MATCHES, RAW_PAYLOAD_RETENTION_COUNT),
     )
     log.info(
-        "Pruned soccer_raw_payloads to the %d most recent snapshots per (endpoint, competition, match)",
-        RAW_PAYLOAD_RETENTION_COUNT,
+        "Pruned soccer_raw_payloads to the %d most recent snapshot(s) per competition for 'matches' "
+        "and the %d most recent per (endpoint, competition, match) for every other endpoint",
+        RAW_PAYLOAD_RETENTION_COUNT_MATCHES, RAW_PAYLOAD_RETENTION_COUNT,
     )
 
 

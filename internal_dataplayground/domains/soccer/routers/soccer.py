@@ -17,6 +17,13 @@ task has run for a match (still scheduled, or finished but not yet
 parsed this cycle), the template shows an empty state rather than the
 old raw-JSON dump.
 
+Shadow path (S2 of the soccer raw-first migration): adding ?src=raw to
+/soccer/match/{id} renders the same template from the stored raw
+payloads instead of the normalized tables — see
+domains/soccer/match_view.py. The default (no src, or any other value)
+is unchanged. This exists so the two paths can be compared before the
+raw path becomes the default.
+
 Stats shown on the match page are limited to confirmed, stored fields:
 score, penalty score, possession, formations, and shots/corners/fouls/
 offsides derived from /timelines (see soccer_agents.py's
@@ -48,6 +55,7 @@ from domains.soccer.models import (
     SoccerGoal, SoccerBooking, SoccerSubstitution, SoccerCoach,
 )
 from domains.soccer.lineup_helpers import build_pitch_tokens, build_crest_url, build_fifa_match_url
+from domains.soccer.match_view import build_raw_match_context
 
 router = APIRouter(prefix="/soccer", tags=["Soccer"])
 
@@ -121,7 +129,12 @@ async def soccer_home(
 
 
 @router.get("/match/{match_id}", response_class=HTMLResponse)
-async def soccer_match_detail(request: Request, match_id: int, db: AsyncSession = Depends(get_db)):
+async def soccer_match_detail(
+    request: Request,
+    match_id: int,
+    db: AsyncSession = Depends(get_db),
+    src: str = Query(default="tables", description="tables (default) | raw"),
+):
     """Single match view — see module docstring for what's real vs. deferred."""
     match_result = await db.execute(select(SoccerMatch).where(SoccerMatch.id == match_id))
     match = match_result.scalar_one_or_none()
@@ -136,6 +149,13 @@ async def soccer_match_detail(request: Request, match_id: int, db: AsyncSession 
             },
             status_code=404,
         )
+
+    if src == "raw":
+        return templates.TemplateResponse("soccer_match_detail.html", {
+            "request": request,
+            "active_module": "soccer",
+            **(await build_raw_match_context(db, match)),
+        })
 
     lineup_result = await db.execute(select(SoccerMatchLineup).where(SoccerMatchLineup.match_id == match_id))
     lineups = lineup_result.scalars().all()
