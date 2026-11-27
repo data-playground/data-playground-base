@@ -17,12 +17,11 @@ task has run for a match (still scheduled, or finished but not yet
 parsed this cycle), the template shows an empty state rather than the
 old raw-JSON dump.
 
-Shadow path (S2 of the soccer raw-first migration): adding ?src=raw to
-/soccer/match/{id} renders the same template from the stored raw
-payloads instead of the normalized tables — see
-domains/soccer/match_view.py. The default (no src, or any other value)
-is unchanged. This exists so the two paths can be compared before the
-raw path becomes the default.
+Raw render path (S3 of the soccer raw-first migration): from S3,
+/soccer/match/{id} renders from the stored raw payloads by default —
+see domains/soccer/match_view.py. Adding ?src=tables renders from the
+normalized tables instead, as a temporary fallback whose data is frozen
+once the DAG's parse task is parked. That fallback is removed in S4.
 
 Stats shown on the match page are limited to confirmed, stored fields:
 score, penalty score, possession, formations, and shots/corners/fouls/
@@ -133,7 +132,7 @@ async def soccer_match_detail(
     request: Request,
     match_id: int,
     db: AsyncSession = Depends(get_db),
-    src: str = Query(default="tables", description="tables (default) | raw"),
+    src: str = Query(default="raw", description="raw (default) | tables (legacy, removed in S4)"),
 ):
     """Single match view — see module docstring for what's real vs. deferred."""
     match_result = await db.execute(select(SoccerMatch).where(SoccerMatch.id == match_id))
@@ -150,7 +149,7 @@ async def soccer_match_detail(
             status_code=404,
         )
 
-    if src == "raw":
+    if src != "tables":
         return templates.TemplateResponse("soccer_match_detail.html", {
             "request": request,
             "active_module": "soccer",

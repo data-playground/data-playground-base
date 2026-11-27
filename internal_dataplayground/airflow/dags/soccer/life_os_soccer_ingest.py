@@ -25,6 +25,12 @@ Four tasks, in order:
                                    calendar payloads (see its own
                                    docstring).
 
+As of S3 of the soccer raw-first migration, task 3 is defined in this
+file but NOT scheduled: the match page now renders from the stored raw
+payloads, so nothing needs the normalized tables kept current. To
+re-enable it, restore the operator and the dependency edge shown in the
+commented block at the bottom of this file.
+
 Refresh policy. Any single snapshot of a match may be incomplete — a
 /live payload captured mid-shootout is the known example — so a match is
 never treated as final the first time it looks "finished". Matches
@@ -619,14 +625,24 @@ with DAG(
         python_callable=ingest_match_details,
     )
 
-    lineups_task = PythonOperator(
-        task_id="parse_finished_match_details",
-        python_callable=parse_finished_match_details,
-    )
+    # Task 3 is parked as of S3 of the soccer raw-first migration: the match
+    # page now renders from the stored raw payloads, so the normalized child
+    # tables and derived soccer_matches columns no longer need refreshing.
+    # parse_finished_match_details() is still defined above and is unchanged.
+    # An operator left defined but unwired would still run as its own task,
+    # so the definition and the edge are kept here as comments instead.
+    # To re-enable, uncomment the operator, and swap in the edge below.
+    #
+    # lineups_task = PythonOperator(
+    #     task_id="parse_finished_match_details",
+    #     python_callable=parse_finished_match_details,
+    # )
+    #
+    # fixtures_task >> details_task >> lineups_task >> prune_task
 
     prune_task = PythonOperator(
         task_id="prune_raw_payloads",
         python_callable=prune_raw_payloads,
     )
 
-    fixtures_task >> details_task >> lineups_task >> prune_task
+    fixtures_task >> details_task >> prune_task
