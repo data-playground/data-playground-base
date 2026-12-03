@@ -34,6 +34,11 @@ What changed vs. the original script, and why:
     services/ai/call_gemini_json() (GOVERNANCE.md §2.3), not a raw
     genai.Client() call — see models.py for the intentionally-unused hook
     this would attach to.
+
+The nine stats.nba.com-only box-score variants (endpoints, stat maps and
+flatteners) were removed in N-A: stats.nba.com is blocked and will not
+return. Traditional box score and play-by-play come from
+fetch_game_details_full().
 """
 from __future__ import annotations
 
@@ -162,161 +167,6 @@ def _get_items_in_list_of_dicts(results: list[dict], headers: list[str], new_hea
 
 # ── Endpoint catalog ─────────────────────────────────────────────────────────
 
-def _player_box_score_skeleton(stat_keys: list[str]) -> dict:
-    """
-    Builds the standard "one row per player per game" v3 skeleton shared by
-    nine of the ten box-score endpoints, parameterized only by which
-    statistics block that endpoint returns. See BOX_SCORE_STAT_MAPS below —
-    each category's source->column mapping doubles as this skeleton's key
-    list, so the two never drift out of sync.
-    """
-    inner = {"personId": None, "position": None, "statistics": {k: None for k in stat_keys}}
-    return {"gameId": None, "homeTeam": {"teamId": None, "players": [inner]},
-            "awayTeam": {"teamId": None, "players": [inner]}}
-
-
-# Source-JSON-key -> target-DB-column, one dict per box-score variant.
-# These are also used to build each endpoint's parsing skeleton (see
-# _player_box_score_skeleton) and by flatten_player_box_score() below —
-# defining a stat category's shape once, in one place.
-BOX_SCORE_STAT_MAPS: dict[str, dict[str, str]] = {
-    "BS_TRAD": {
-        "minutes": "minutes", "fieldGoalsMade": "field_goals_made",
-        "fieldGoalsAttempted": "field_goals_attempted", "fieldGoalsPercentage": "field_goal_percentage",
-        "threePointersMade": "three_pointers_made", "threePointersAttempted": "three_pointers_attempted",
-        "threePointersPercentage": "three_pointer_percentage", "freeThrowsMade": "free_throws_made",
-        "freeThrowsAttempted": "free_throws_attempted", "freeThrowsPercentage": "free_throw_percentage",
-        "reboundsOffensive": "rebounds_offensive", "reboundsDefensive": "rebounds_defensive",
-        "reboundsTotal": "rebounds_total", "assists": "assists", "steals": "steals", "blocks": "blocks",
-        "turnovers": "turnovers", "foulsPersonal": "fouls_personal", "points": "points",
-        "plusMinusPoints": "plus_minus",
-    },
-    "BS_ADV": {
-        "minutes": "minutes", "estimatedOffensiveRating": "estimated_offensive_rating",
-        "offensiveRating": "offensive_rating", "estimatedDefensiveRating": "estimated_defensive_rating",
-        "defensiveRating": "defensive_rating", "estimatedNetRating": "estimated_net_rating",
-        "netRating": "net_rating", "assistPercentage": "assist_percentage",
-        "assistToTurnover": "assist_to_turnover", "assistRatio": "assist_ratio",
-        "offensiveReboundPercentage": "offensive_rebound_percentage",
-        "defensiveReboundPercentage": "defensive_rebound_percentage",
-        "reboundPercentage": "rebound_percentage", "turnoverRatio": "turnover_ratio",
-        "effectiveFieldGoalPercentage": "effective_field_goal_percentage",
-        "trueShootingPercentage": "true_shooting_percentage", "usagePercentage": "usage_percentage",
-        "estimatedUsagePercentage": "estimated_usage_percentage", "estimatedPace": "estimated_pace",
-        "pace": "pace", "pacePer40": "pace_per_40", "possessions": "possessions", "PIE": "pie",
-    },
-    "BS_MISC": {
-        "minutes": "minutes", "pointsOffTurnovers": "points_off_turnovers",
-        "pointsSecondChance": "points_second_chance", "pointsFastBreak": "points_fast_break",
-        "pointsPaint": "points_paint", "oppPointsOffTurnovers": "opp_points_off_turnovers",
-        "oppPointsSecondChance": "opp_points_second_chance", "oppPointsFastBreak": "opp_points_fast_break",
-        "oppPointsPaint": "opp_points_paint", "blocks": "blocks", "blocksAgainst": "blocks_against",
-        "foulsPersonal": "fouls_personal", "foulsDrawn": "fouls_drawn",
-    },
-    "BS_SCORE": {
-        "minutes": "minutes",
-        "percentageFieldGoalsAttempted2pt": "pct_field_goals_attempted_2pt",
-        "percentageFieldGoalsAttempted3pt": "pct_field_goals_attempted_3pt",
-        "percentagePoints2pt": "pct_points_2pt", "percentagePointsMidrange2pt": "pct_points_midrange_2pt",
-        "percentagePoints3pt": "pct_points_3pt", "percentagePointsFastBreak": "pct_points_fast_break",
-        "percentagePointsFreeThrow": "pct_points_free_throw",
-        "percentagePointsOffTurnovers": "pct_points_off_turnovers",
-        "percentagePointsPaint": "pct_points_paint", "percentageAssisted2pt": "pct_assisted_2pt",
-        "percentageUnassisted2pt": "pct_unassisted_2pt", "percentageAssisted3pt": "pct_assisted_3pt",
-        "percentageUnassisted3pt": "pct_unassisted_3pt", "percentageAssistedFGM": "pct_assisted_fgm",
-        "percentageUnassistedFGM": "pct_unassisted_fgm",
-    },
-    "BS_USAGE": {
-        "minutes": "minutes", "usagePercentage": "usage_percentage",
-        "percentageFieldGoalsMade": "pct_field_goals_made",
-        "percentageFieldGoalsAttempted": "pct_field_goals_attempted",
-        "percentageThreePointersMade": "pct_three_pointers_made",
-        "percentageThreePointersAttempted": "pct_three_pointers_attempted",
-        "percentageFreeThrowsMade": "pct_free_throws_made",
-        "percentageFreeThrowsAttempted": "pct_free_throws_attempted",
-        "percentageReboundsOffensive": "pct_rebounds_offensive",
-        "percentageReboundsDefensive": "pct_rebounds_defensive",
-        "percentageReboundsTotal": "pct_rebounds_total", "percentageAssists": "pct_assists",
-        "percentageTurnovers": "pct_turnovers", "percentageSteals": "pct_steals",
-        "percentageBlocks": "pct_blocks", "percentageBlocksAllowed": "pct_blocks_allowed",
-        "percentagePersonalFouls": "pct_personal_fouls",
-        "percentagePersonalFoulsDrawn": "pct_personal_fouls_drawn", "percentagePoints": "pct_points",
-    },
-    "BS_FOUR": {
-        "minutes": "minutes", "effectiveFieldGoalPercentage": "effective_field_goal_percentage",
-        "freeThrowAttemptRate": "free_throw_attempt_rate",
-        "teamTurnoverPercentage": "team_turnover_percentage",
-        "offensiveReboundPercentage": "offensive_rebound_percentage",
-        "oppEffectiveFieldGoalPercentage": "opp_effective_field_goal_percentage",
-        "oppFreeThrowAttemptRate": "opp_free_throw_attempt_rate",
-        "oppTeamTurnoverPercentage": "opp_team_turnover_percentage",
-        "oppOffensiveReboundPercentage": "opp_offensive_rebound_percentage",
-    },
-    "BS_TRACK": {
-        "minutes": "minutes", "distance": "distance",
-        "reboundChancesOffensive": "rebound_chances_offensive",
-        "reboundChancesDefensive": "rebound_chances_defensive",
-        "reboundChancesTotal": "rebound_chances_total", "touches": "touches",
-        "secondaryAssists": "secondary_assists", "freeThrowAssists": "free_throw_assists",
-        "passes": "passes", "assists": "assists",
-        "contestedFieldGoalsMade": "contested_field_goals_made",
-        "contestedFieldGoalsAttempted": "contested_field_goals_attempted",
-        "contestedFieldGoalPercentage": "contested_field_goal_percentage",
-        "uncontestedFieldGoalsMade": "uncontested_field_goals_made",
-        "uncontestedFieldGoalsAttempted": "uncontested_field_goals_attempted",
-        "uncontestedFieldGoalsPercentage": "uncontested_field_goal_percentage",
-        "fieldGoalPercentage": "field_goal_percentage",
-        "defendedAtRimFieldGoalsMade": "defended_at_rim_field_goals_made",
-        "defendedAtRimFieldGoalsAttempted": "defended_at_rim_field_goals_attempted",
-        "defendedAtRimFieldGoalPercentage": "defended_at_rim_field_goal_percentage",
-    },
-    "BS_HUSTLE": {
-        "minutes": "minutes", "points": "points", "contestedShots": "contested_shots",
-        "contestedShots2pt": "contested_shots_2pt", "contestedShots3pt": "contested_shots_3pt",
-        "deflections": "deflections", "chargesDrawn": "charges_drawn",
-        "screenAssists": "screen_assists", "screenAssistPoints": "screen_assist_points",
-        "looseBallsRecoveredOffensive": "loose_balls_recovered_offensive",
-        "looseBallsRecoveredDefensive": "loose_balls_recovered_defensive",
-        "looseBallsRecoveredTotal": "loose_balls_recovered_total",
-        "offensiveBoxOuts": "offensive_box_outs", "defensiveBoxOuts": "defensive_box_outs",
-        "boxOutPlayerTeamRebounds": "box_out_player_team_rebounds",
-        "boxOutPlayerRebounds": "box_out_player_rebounds", "boxOuts": "box_outs",
-    },
-    "BS_DEF": {
-        "matchupMinutes": "matchup_minutes", "partialPossessions": "partial_possessions",
-        "switchesOn": "switches_on", "playerPoints": "player_points",
-        "defensiveRebounds": "defensive_rebounds", "matchupAssists": "matchup_assists",
-        "matchupTurnovers": "matchup_turnovers", "steals": "steals", "blocks": "blocks",
-        "matchupFieldGoalsMade": "matchup_field_goals_made",
-        "matchupFieldGoalsAttempted": "matchup_field_goals_attempted",
-        "matchupFieldGoalPercentage": "matchup_field_goal_percentage",
-        "matchupThreePointersMade": "matchup_three_pointers_made",
-        "matchupThreePointersAttempted": "matchup_three_pointers_attempted",
-        "matchupThreePointerPercentage": "matchup_three_pointer_percentage",
-    },
-}
-
-_MATCHUP_STAT_KEYS = [
-    "matchupMinutes", "matchupMinutesSort", "PartialPossessions", "percentageDefenderTotalTime",
-    "percentageOffensiveTotalTime", "percentageTotalTimeBothOn", "switchesOn", "playerPoints",
-    "teamPoints", "matchupAssists", "matchupPotentialAssists", "matchupTurnovers", "matchupBlocks",
-    "matchupFieldGoalsMade", "matchupFieldGoalsAttempted", "matchupFieldGoalsPercentage",
-    "matchupThreePointersMade", "matchupThreePointersAttempted", "matchupThreePointersPercentage",
-    "helpBlocks", "helpFieldGoalsMade", "helpFieldGoalsAttempted", "helpFieldGoalsPercentage",
-    "matchupFreeThrowsMade", "matchupFreeThrowsAttempted", "shootingFouls",
-]
-_BS_MATCH_SKELETON = {
-    "gameId": None,
-    "homeTeam": {"teamId": None, "players": [{
-        "personId": None, "position": None,
-        "matchups": [{"personId": None, "statistics": {k: None for k in _MATCHUP_STAT_KEYS}}],
-    }]},
-    "awayTeam": {"teamId": None, "players": [{
-        "personId": None, "position": None,
-        "matchups": [{"personId": None, "statistics": {k: None for k in _MATCHUP_STAT_KEYS}}],
-    }]},
-}
-
 ENDPOINTS: dict[str, dict] = {
     "PLAYERS": {
         "endpoint": "https://stats.nba.com/stats/commonallplayers?",
@@ -367,39 +217,7 @@ ENDPOINTS: dict[str, dict] = {
             "actionType": None, "subType": None, "shotValue": None,
         }]},
     },
-    "BS_MATCH": {
-        "endpoint": "https://stats.nba.com/stats/boxscorematchupsv3?",
-        "version": 3,
-        "table_name": "boxScoreMatchups",
-        "fields": _BS_MATCH_SKELETON,
-    },
 }
-
-# The other nine box-score variants share one shape (see
-# _player_box_score_skeleton) — built here from BOX_SCORE_STAT_MAPS so the
-# endpoint URL is the only thing that varies per entry.
-# NOTE: BS_HUSTLE and BS_DEF's URLs say "v2" while every sibling says "v3" —
-# that's NBA's own endpoint naming, carried over unchanged from
-# nba_game_summary.py, not a typo introduced here. Both still return the
-# v3-style nested shape, hence `"version": 3` below for both.
-_BOX_SCORE_URLS = {
-    "BS_TRAD":   ("https://stats.nba.com/stats/boxscoretraditionalv3?", "boxScoreTraditional"),
-    "BS_ADV":    ("https://stats.nba.com/stats/boxscoreadvancedv3?", "boxScoreAdvanced"),
-    "BS_MISC":   ("https://stats.nba.com/stats/boxScoreMiscv3?", "boxScoreMisc"),
-    "BS_SCORE":  ("https://stats.nba.com/stats/boxscorescoringv3?", "boxScoreScoring"),
-    "BS_USAGE":  ("https://stats.nba.com/stats/boxscoreusagev3?", "boxScoreUsage"),
-    "BS_FOUR":   ("https://stats.nba.com/stats/boxscorefourfactorsv3?", "boxScoreFourFactors"),
-    "BS_TRACK":  ("https://stats.nba.com/stats/boxscoreplayertrackv3?", "boxScorePlayerTrack"),
-    "BS_HUSTLE": ("https://stats.nba.com/stats/boxscorehustlev2?", "boxScoreHustle"),
-    "BS_DEF":    ("https://stats.nba.com/stats/boxscoredefensivev2?", "boxScoreDefensive"),
-}
-for _key, (_url, _table_name) in _BOX_SCORE_URLS.items():
-    ENDPOINTS[_key] = {
-        "endpoint": _url,
-        "version": 3,
-        "table_name": _table_name,
-        "fields": _player_box_score_skeleton(list(BOX_SCORE_STAT_MAPS[_key].keys())),
-    }
 
 
 # ── Dispatch ─────────────────────────────────────────────────────────────────
@@ -748,11 +566,6 @@ def fetch_game_details_full(game_id: str) -> dict:
     }
 
 
-def fetch_box_score(endpoint_key: str, game_id: str) -> dict:
-    """Works for BS_TRAD..BS_DEF and BS_MATCH alike — flattening differs, fetching doesn't."""
-    return fetch_endpoint(endpoint_key, {"GameID": game_id})
-
-
 def fetch_play_by_play(game_id: str) -> dict:
     return fetch_endpoint("PBP", {"GameID": game_id, "StartPeriod": "1", "EndPeriod": "4"})
 
@@ -791,74 +604,6 @@ def fetch_all_players(only_current_season: bool = True) -> list[dict]:
 
 
 # ── Flatten helpers (nested parsed dict -> flat DB-ready rows) ──────────────
-
-def flatten_player_box_score(parsed: dict, stat_map: dict, game_id: str) -> list[dict]:
-    """
-    Generic for all nine "one row per player" box-score variants — pass the
-    matching entry from BOX_SCORE_STAT_MAPS as stat_map.
-    """
-    rows = []
-    for side in ("homeTeam", "awayTeam"):
-        team = parsed.get(side) or {}
-        team_id = team.get("teamId")
-        for p in team.get("players") or []:
-            if p.get("personId") is None:
-                continue  # skip team-total pseudo-rows some endpoints include
-            stats = p.get("statistics") or {}
-            row = {"game_id": game_id, "team_id": team_id, "person_id": p.get("personId"),
-                   "position": p.get("position")}
-            for src_key, dst_col in stat_map.items():
-                row[dst_col] = stats.get(src_key)
-            rows.append(row)
-    return rows
-
-
-def flatten_matchup_box_score(parsed: dict, game_id: str) -> list[dict]:
-    rows = []
-    for side in ("homeTeam", "awayTeam"):
-        team = parsed.get(side) or {}
-        team_id = team.get("teamId")
-        for defender in team.get("players") or []:
-            if defender.get("personId") is None:
-                continue
-            for m in defender.get("matchups") or []:
-                if m.get("personId") is None:
-                    continue
-                s = m.get("statistics") or {}
-                rows.append({
-                    "game_id": game_id, "team_id": team_id,
-                    "defender_person_id": defender.get("personId"),
-                    "defender_position": defender.get("position"),
-                    "offensive_person_id": m.get("personId"),
-                    "matchup_minutes": s.get("matchupMinutes"),
-                    "matchup_minutes_sort": s.get("matchupMinutesSort"),
-                    "partial_possessions": s.get("PartialPossessions"),
-                    "pct_defender_total_time": s.get("percentageDefenderTotalTime"),
-                    "pct_offensive_total_time": s.get("percentageOffensiveTotalTime"),
-                    "pct_total_time_both_on": s.get("percentageTotalTimeBothOn"),
-                    "switches_on": s.get("switchesOn"),
-                    "player_points": s.get("playerPoints"),
-                    "team_points": s.get("teamPoints"),
-                    "matchup_assists": s.get("matchupAssists"),
-                    "matchup_potential_assists": s.get("matchupPotentialAssists"),
-                    "matchup_turnovers": s.get("matchupTurnovers"),
-                    "matchup_blocks": s.get("matchupBlocks"),
-                    "matchup_field_goals_made": s.get("matchupFieldGoalsMade"),
-                    "matchup_field_goals_attempted": s.get("matchupFieldGoalsAttempted"),
-                    "matchup_field_goals_percentage": s.get("matchupFieldGoalsPercentage"),
-                    "matchup_three_pointers_made": s.get("matchupThreePointersMade"),
-                    "matchup_three_pointers_attempted": s.get("matchupThreePointersAttempted"),
-                    "matchup_three_pointers_percentage": s.get("matchupThreePointersPercentage"),
-                    "help_blocks": s.get("helpBlocks"),
-                    "help_field_goals_made": s.get("helpFieldGoalsMade"),
-                    "help_field_goals_attempted": s.get("helpFieldGoalsAttempted"),
-                    "help_field_goals_percentage": s.get("helpFieldGoalsPercentage"),
-                    "matchup_free_throws_made": s.get("matchupFreeThrowsMade"),
-                    "matchup_free_throws_attempted": s.get("matchupFreeThrowsAttempted"),
-                    "shooting_fouls": s.get("shootingFouls"),
-                })
-    return rows
-
 
 def flatten_play_by_play(parsed: dict, game_id: str) -> list[dict]:
     rows = []

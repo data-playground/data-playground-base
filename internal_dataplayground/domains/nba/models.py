@@ -11,13 +11,11 @@ nba_teams / nba_players by foreign key. This was the one genuinely
 hard-to-reverse call in this build and was confirmed with the project
 owner before writing it (see WO#33's Step 1/Step 2 exchange).
 
-v1 dedicated UI (domains/nba/routers/nba_games.py) covers only Game,
-BoxScoreTraditional, and PlayByPlayEvent. The other nine box-score variant
-tables below (Advanced, Misc, Scoring, Usage, FourFactors, Tracking,
-Hustle, Matchup, Defensive) are ingested by the DAG on the same schedule
-but have no dedicated page yet in this pass — they're intentionally
-"headless," browsable via the existing /explorer (SQL Explorer) domain.
-Building first-class UI for them is the agreed fast-follow.
+v1 dedicated UI (domains/nba/routers/nba_games.py) covers Game,
+BoxScoreTraditional, and PlayByPlayEvent. The nine other box-score variants
+the source script described were dropped in N-A (migration
+nb4_dr0pd34db0x001): their only source was stats.nba.com, which blocks us
+and will not return, and they never held any rows.
 
 Column sets are ported directly from each endpoint's `fields` skeleton in
 nba_game_summary.py's VAR_NAMING_GUIDE — see that file for the original
@@ -82,7 +80,7 @@ class Player(Base):
 
     Full biographical detail (birthdate, college, draft info — the
     PLAYER_DETAIL endpoint in the original script) is deferred to the
-    fast-follow pass, same as the other nine box-score variants.
+    a later pass.
     """
     __tablename__ = "nba_players"
 
@@ -146,11 +144,9 @@ class Game(Base):
 
 class _PlayerGameStatMixin:
     """
-    Shared identity columns for every "one row per player per game" box
-    score variant below. All ten box-score endpoints in the original
-    script return this same identity shape (gameId / teamId / personId /
-    position) alongside a different bundle of statistics — this mixin
-    exists purely to avoid repeating those four columns nine times.
+    Shared identity columns for a "one row per player per game" box score
+    table (gameId / teamId / personId / position). BoxScoreTraditional is
+    the only table using it since N-A dropped the other nine variants.
     """
     id = Column(Integer, primary_key=True, autoincrement=True)
     # No index=True here: every table using this mixin declares a
@@ -168,9 +164,10 @@ class _PlayerGameStatMixin:
 
 class BoxScoreTraditional(Base, _PlayerGameStatMixin):
     """
-    The one box-score variant with a dedicated page in this pass — the
-    "traditional" stat line most people mean by "box score." Source:
-    BS_TRAD (boxscoretraditionalv3).
+    The only box-score table (the nine stats.nba.com-only variants were
+    dropped in N-A) — the "traditional" stat line most people mean by
+    "box score," with a dedicated page. Source: the core-api gameDetails
+    boxscore tab, via nba_agents.fetch_game_details_full().
     """
     __tablename__ = "nba_box_score_traditional"
     __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_trad_game_player"),)
@@ -195,238 +192,6 @@ class BoxScoreTraditional(Base, _PlayerGameStatMixin):
     fouls_personal = Column(Integer, nullable=True)
     points = Column(Integer, nullable=True)
     plus_minus = Column(Float, nullable=True)
-
-
-# ── Headless v1 tables: ingested now, dedicated UI is the fast-follow ───────
-
-class BoxScoreAdvanced(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_advanced"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_adv_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    estimated_offensive_rating = Column(Float, nullable=True)
-    offensive_rating = Column(Float, nullable=True)
-    estimated_defensive_rating = Column(Float, nullable=True)
-    defensive_rating = Column(Float, nullable=True)
-    estimated_net_rating = Column(Float, nullable=True)
-    net_rating = Column(Float, nullable=True)
-    assist_percentage = Column(Float, nullable=True)
-    assist_to_turnover = Column(Float, nullable=True)
-    assist_ratio = Column(Float, nullable=True)
-    offensive_rebound_percentage = Column(Float, nullable=True)
-    defensive_rebound_percentage = Column(Float, nullable=True)
-    rebound_percentage = Column(Float, nullable=True)
-    turnover_ratio = Column(Float, nullable=True)
-    effective_field_goal_percentage = Column(Float, nullable=True)
-    true_shooting_percentage = Column(Float, nullable=True)
-    usage_percentage = Column(Float, nullable=True)
-    estimated_usage_percentage = Column(Float, nullable=True)
-    estimated_pace = Column(Float, nullable=True)
-    pace = Column(Float, nullable=True)
-    pace_per_40 = Column(Float, nullable=True)
-    possessions = Column(Float, nullable=True)
-    pie = Column(Float, nullable=True)
-
-
-class BoxScoreMisc(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_misc"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_misc_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    points_off_turnovers = Column(Integer, nullable=True)
-    points_second_chance = Column(Integer, nullable=True)
-    points_fast_break = Column(Integer, nullable=True)
-    points_paint = Column(Integer, nullable=True)
-    opp_points_off_turnovers = Column(Integer, nullable=True)
-    opp_points_second_chance = Column(Integer, nullable=True)
-    opp_points_fast_break = Column(Integer, nullable=True)
-    opp_points_paint = Column(Integer, nullable=True)
-    blocks = Column(Integer, nullable=True)
-    blocks_against = Column(Integer, nullable=True)
-    fouls_personal = Column(Integer, nullable=True)
-    fouls_drawn = Column(Integer, nullable=True)
-
-
-class BoxScoreScoring(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_scoring"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_score_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    pct_field_goals_attempted_2pt = Column(Float, nullable=True)
-    pct_field_goals_attempted_3pt = Column(Float, nullable=True)
-    pct_points_2pt = Column(Float, nullable=True)
-    pct_points_midrange_2pt = Column(Float, nullable=True)
-    pct_points_3pt = Column(Float, nullable=True)
-    pct_points_fast_break = Column(Float, nullable=True)
-    pct_points_free_throw = Column(Float, nullable=True)
-    pct_points_off_turnovers = Column(Float, nullable=True)
-    pct_points_paint = Column(Float, nullable=True)
-    pct_assisted_2pt = Column(Float, nullable=True)
-    pct_unassisted_2pt = Column(Float, nullable=True)
-    pct_assisted_3pt = Column(Float, nullable=True)
-    pct_unassisted_3pt = Column(Float, nullable=True)
-    pct_assisted_fgm = Column(Float, nullable=True)
-    pct_unassisted_fgm = Column(Float, nullable=True)
-
-
-class BoxScoreUsage(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_usage"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_usage_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    usage_percentage = Column(Float, nullable=True)
-    pct_field_goals_made = Column(Float, nullable=True)
-    pct_field_goals_attempted = Column(Float, nullable=True)
-    pct_three_pointers_made = Column(Float, nullable=True)
-    pct_three_pointers_attempted = Column(Float, nullable=True)
-    pct_free_throws_made = Column(Float, nullable=True)
-    pct_free_throws_attempted = Column(Float, nullable=True)
-    pct_rebounds_offensive = Column(Float, nullable=True)
-    pct_rebounds_defensive = Column(Float, nullable=True)
-    pct_rebounds_total = Column(Float, nullable=True)
-    pct_assists = Column(Float, nullable=True)
-    pct_turnovers = Column(Float, nullable=True)
-    pct_steals = Column(Float, nullable=True)
-    pct_blocks = Column(Float, nullable=True)
-    pct_blocks_allowed = Column(Float, nullable=True)
-    pct_personal_fouls = Column(Float, nullable=True)
-    pct_personal_fouls_drawn = Column(Float, nullable=True)
-    pct_points = Column(Float, nullable=True)
-
-
-class BoxScoreFourFactors(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_fourfactors"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_four_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    effective_field_goal_percentage = Column(Float, nullable=True)
-    free_throw_attempt_rate = Column(Float, nullable=True)
-    team_turnover_percentage = Column(Float, nullable=True)
-    offensive_rebound_percentage = Column(Float, nullable=True)
-    opp_effective_field_goal_percentage = Column(Float, nullable=True)
-    opp_free_throw_attempt_rate = Column(Float, nullable=True)
-    opp_team_turnover_percentage = Column(Float, nullable=True)
-    opp_offensive_rebound_percentage = Column(Float, nullable=True)
-
-
-class BoxScoreTracking(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_tracking"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_track_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    distance = Column(Float, nullable=True)
-    rebound_chances_offensive = Column(Integer, nullable=True)
-    rebound_chances_defensive = Column(Integer, nullable=True)
-    rebound_chances_total = Column(Integer, nullable=True)
-    touches = Column(Integer, nullable=True)
-    secondary_assists = Column(Integer, nullable=True)
-    free_throw_assists = Column(Integer, nullable=True)
-    passes = Column(Integer, nullable=True)
-    assists = Column(Integer, nullable=True)
-    contested_field_goals_made = Column(Integer, nullable=True)
-    contested_field_goals_attempted = Column(Integer, nullable=True)
-    contested_field_goal_percentage = Column(Float, nullable=True)
-    uncontested_field_goals_made = Column(Integer, nullable=True)
-    uncontested_field_goals_attempted = Column(Integer, nullable=True)
-    uncontested_field_goal_percentage = Column(Float, nullable=True)
-    field_goal_percentage = Column(Float, nullable=True)
-    defended_at_rim_field_goals_made = Column(Integer, nullable=True)
-    defended_at_rim_field_goals_attempted = Column(Integer, nullable=True)
-    defended_at_rim_field_goal_percentage = Column(Float, nullable=True)
-
-
-class BoxScoreHustle(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_hustle"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_hustle_game_player"),)
-
-    minutes = Column(String(10), nullable=True)
-    points = Column(Integer, nullable=True)
-    contested_shots = Column(Integer, nullable=True)
-    contested_shots_2pt = Column(Integer, nullable=True)
-    contested_shots_3pt = Column(Integer, nullable=True)
-    deflections = Column(Integer, nullable=True)
-    charges_drawn = Column(Integer, nullable=True)
-    screen_assists = Column(Integer, nullable=True)
-    screen_assist_points = Column(Integer, nullable=True)
-    loose_balls_recovered_offensive = Column(Integer, nullable=True)
-    loose_balls_recovered_defensive = Column(Integer, nullable=True)
-    loose_balls_recovered_total = Column(Integer, nullable=True)
-    offensive_box_outs = Column(Integer, nullable=True)
-    defensive_box_outs = Column(Integer, nullable=True)
-    box_out_player_team_rebounds = Column(Integer, nullable=True)
-    box_out_player_rebounds = Column(Integer, nullable=True)
-    box_outs = Column(Integer, nullable=True)
-
-
-class BoxScoreMatchup(Base):
-    """
-    Matchup data is per (defender, offensive player) pair, not one row per
-    player — doesn't fit _PlayerGameStatMixin's one-row-per-player shape,
-    so this table defines its own identity columns. Not every game has
-    this data available (source: boxscorematchupsv3).
-    """
-    __tablename__ = "nba_box_score_matchup"
-    __table_args__ = (
-        UniqueConstraint("game_id", "defender_person_id", "offensive_person_id",
-                          name="uq_bs_matchup_game_pair"),
-    )
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    # Same reasoning as _PlayerGameStatMixin above: uq_bs_matchup_game_pair
-    # already leads with game_id, so no separate index is needed.
-    game_id = Column(String(12), ForeignKey("nba_games.game_id"), nullable=False)
-    team_id = Column(Integer, ForeignKey("nba_teams.id"), nullable=True)
-    defender_person_id = Column(Integer, ForeignKey("nba_players.person_id"), nullable=False)
-    defender_position = Column(String(10), nullable=True)
-    offensive_person_id = Column(Integer, ForeignKey("nba_players.person_id"), nullable=False)
-
-    matchup_minutes = Column(String(10), nullable=True)
-    matchup_minutes_sort = Column(Float, nullable=True)
-    partial_possessions = Column(Float, nullable=True)
-    pct_defender_total_time = Column(Float, nullable=True)
-    pct_offensive_total_time = Column(Float, nullable=True)
-    pct_total_time_both_on = Column(Float, nullable=True)
-    switches_on = Column(Integer, nullable=True)
-    player_points = Column(Integer, nullable=True)
-    team_points = Column(Integer, nullable=True)
-    matchup_assists = Column(Integer, nullable=True)
-    matchup_potential_assists = Column(Integer, nullable=True)
-    matchup_turnovers = Column(Integer, nullable=True)
-    matchup_blocks = Column(Integer, nullable=True)
-    matchup_field_goals_made = Column(Integer, nullable=True)
-    matchup_field_goals_attempted = Column(Integer, nullable=True)
-    matchup_field_goals_percentage = Column(Float, nullable=True)
-    matchup_three_pointers_made = Column(Integer, nullable=True)
-    matchup_three_pointers_attempted = Column(Integer, nullable=True)
-    matchup_three_pointers_percentage = Column(Float, nullable=True)
-    help_blocks = Column(Integer, nullable=True)
-    help_field_goals_made = Column(Integer, nullable=True)
-    help_field_goals_attempted = Column(Integer, nullable=True)
-    help_field_goals_percentage = Column(Float, nullable=True)
-    matchup_free_throws_made = Column(Integer, nullable=True)
-    matchup_free_throws_attempted = Column(Integer, nullable=True)
-    shooting_fouls = Column(Integer, nullable=True)
-
-
-class BoxScoreDefensive(Base, _PlayerGameStatMixin):
-    __tablename__ = "nba_box_score_defensive"
-    __table_args__ = (UniqueConstraint("game_id", "person_id", name="uq_bs_def_game_player"),)
-
-    matchup_minutes = Column(String(10), nullable=True)
-    partial_possessions = Column(Float, nullable=True)
-    switches_on = Column(Integer, nullable=True)
-    player_points = Column(Integer, nullable=True)
-    defensive_rebounds = Column(Integer, nullable=True)
-    matchup_assists = Column(Integer, nullable=True)
-    matchup_turnovers = Column(Integer, nullable=True)
-    steals = Column(Integer, nullable=True)
-    blocks = Column(Integer, nullable=True)
-    matchup_field_goals_made = Column(Integer, nullable=True)
-    matchup_field_goals_attempted = Column(Integer, nullable=True)
-    matchup_field_goal_percentage = Column(Float, nullable=True)
-    matchup_three_pointers_made = Column(Integer, nullable=True)
-    matchup_three_pointers_attempted = Column(Integer, nullable=True)
-    matchup_three_pointer_percentage = Column(Float, nullable=True)
 
 
 # ── Play-by-play ─────────────────────────────────────────────────────────────
