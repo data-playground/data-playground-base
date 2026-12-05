@@ -63,10 +63,10 @@
         <div class="score-big">
           {% if match.home_team_score is not none and match.away_team_score is not none %}{{ match.home_team_score }} – {{ match.away_team_score }}{% else %}vs{% endif %}
         </div>
-        {# Penalty shootout result, shown only when FIFA actually reported
-           one (HomeTeamPenaltyScore/AwayTeamPenaltyScore on /live) —
-           NULL for any match that didn't need a shootout. #}
-        {% if match.home_penalty_score is not none and match.away_penalty_score is not none %}
+        {# Matches without a shootout carry 0 and 0 here (not NULL), so a pair
+           summing to zero is treated as "no shootout" and the line is hidden.
+           A real shootout always has a winner, so its pair sums to more than zero. #}
+        {% if match.home_penalty_score is not none and match.away_penalty_score is not none and (match.home_penalty_score + match.away_penalty_score) > 0 %}
         <div class="pen-score">({{ match.home_penalty_score }} – {{ match.away_penalty_score }} pens)</div>
         {% endif %}
         <div class="ft-badge">{{ match.status_label|upper }}</div>
