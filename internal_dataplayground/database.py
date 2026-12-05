@@ -34,7 +34,16 @@ async def init_db():
 
     db_url = f"mysql+asyncmy://data_playground:{mdb_json['password']}@{db_host}:3306/jobs"
 
-    engine = create_async_engine(db_url, echo=(settings.app_env == "local"))
+    # Pooled connections can be closed by the server or the network while idle.
+    # pool_pre_ping tests a connection at checkout and replaces it if dead;
+    # pool_recycle retires connections older than 30 minutes.
+    # Neither setting covers a connection that dies in the middle of a query.
+    engine = create_async_engine(
+        db_url,
+        echo=(settings.app_env == "local"),
+        pool_pre_ping=True,
+        pool_recycle=1800,
+    )
     async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
     print(f"[Life OS] Environment: {settings.app_env.upper()} | DB host: {db_host} | Connected ✅")
