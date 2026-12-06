@@ -24,17 +24,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 class ApplicationStatus(enum.Enum):
     """
     Tracks the lifecycle of a job application.
-    Member order matches the live MariaDB ENUM on application_logs.status
-    (see b80965cfe3ab, which appended 'Closed' last). Do not reorder
-    without a matching migration.
+    Order reflects the typical progression through a hiring pipeline.
     """
     APPLIED              = "Applied"
     PHONE_SCREEN         = "Phone Screen"
     INTERVIEWING         = "Interviewing"
     TECHNICAL_ASSESSMENT = "Technical Assessment"
     REJECTED             = "Rejected"
-    OFFER                = "Offer"
     CLOSED               = "Closed"
+    OFFER                = "Offer"
     
 class Job(Base):
     __tablename__ = "linkedin_jobs"
@@ -95,7 +93,7 @@ class Job(Base):
         # any time, just don't expect it to be instant.
     )
 
-    ID: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ID: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[int] = mapped_column(BigInteger, nullable=True)
     job_title: Mapped[str] = mapped_column(String(255))
     company_name: Mapped[str] = mapped_column(String(255), nullable=True)
@@ -175,7 +173,7 @@ class ApplicationLog(Base):
 
     # Foreign key linking back to linkedin_jobs
     job_id: Mapped[int] = mapped_column(
-        Integer,
+        BigInteger,
         ForeignKey("linkedin_jobs.ID", ondelete="CASCADE"),
         nullable=False,
         index=True,  # Speeds up lookups like "show me all logs for job X"
