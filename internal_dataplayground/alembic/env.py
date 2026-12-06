@@ -17,6 +17,8 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 # 2. Point Alembic to your Base metadata
 from core.base_model import Base
 
+import core.model_registry  # noqa: F401  (registers all domain models, WO#36)
+
 target_metadata = Base.metadata
 
 # this is the Alembic Config object, which provides

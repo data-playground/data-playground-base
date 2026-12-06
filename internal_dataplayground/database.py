@@ -6,6 +6,8 @@ import json
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from gcp_secrets import get_key  # ← now imported, not defined here
 
+import core.model_registry  # noqa: F401  (registers all domain models, WO#36)
+
 
 # Re-export so existing callers of `from database import get_key` still work
 __all__ = ["get_key", "init_db", "get_db", "Settings", "settings"]
