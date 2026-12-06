@@ -91,7 +91,9 @@ class BlogIdea(Base):
         default=BlogProjectType.NEW_BUILD,
     )
 
-    difficulty: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    difficulty: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, comment="starter | weekend | ambitious"
+    )
 
     the_build:         Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     the_narrative:     Mapped[Optional[str]] = mapped_column(Text, nullable=True)
