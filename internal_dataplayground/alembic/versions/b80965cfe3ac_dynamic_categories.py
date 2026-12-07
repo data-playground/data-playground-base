@@ -1,6 +1,6 @@
 """convert category enum to varchar and add categories table
 
-Revision ID: b80965cfe3ab
+Revision ID: b80965cfe3ac
 Revises: m3rg3h34ds01
 Create Date: 2026-03-25
 
