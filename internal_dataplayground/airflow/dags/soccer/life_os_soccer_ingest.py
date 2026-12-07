@@ -2,7 +2,7 @@
 """
 Daily FIFA data ingest for the soccer domain (WO#34).
 
-Four tasks, in order:
+Three tasks, in order:
   1. ingest_fixtures            — pulls fixtures/results for every
                                    watched competition, upserts into
                                    soccer_matches.
@@ -11,31 +11,21 @@ Four tasks, in order:
                                    FIFA API calls — bounded to the
                                    rolling ingestion window for cost
                                    reasons (see its own docstring).
-  3. parse_finished_match_details — parses whatever raw payloads already
-                                   exist into the normalized lineup/goal/
-                                   booking/substitution/coach tables plus
-                                   derived scalar stats. Makes NO API
-                                   calls — pure local reprocessing, so it
-                                   is NOT bounded to the window the same
-                                   way (see its own docstring).
-  4. prune_raw_payloads         — keeps soccer_raw_payloads from growing
+  3. prune_raw_payloads         — keeps soccer_raw_payloads from growing
                                    without bound: 3 snapshots per match
                                    for match_details/match_events, 1 per
                                    competition for the 'matches'
                                    calendar payloads (see its own
                                    docstring).
 
-As of S3 of the soccer raw-first migration, task 3 is defined in this
-file but NOT scheduled: the match page now renders from the stored raw
-payloads, so nothing needs the normalized tables kept current. To
-re-enable it, restore the operator and the dependency edge shown in the
-commented block at the bottom of this file.
+A former task that parsed the stored raw payloads into normalized tables
+was removed in S4a, because the match page renders from the raw payloads.
 
 Refresh policy. Any single snapshot of a match may be incomplete — a
 /live payload captured mid-shootout is the known example — so a match is
 never treated as final the first time it looks "finished". Matches
-inside the rolling window are refetched and fully re-parsed on every
-run until they age out of it. See postmortem
+inside the rolling window are refetched on every run until they age out
+of it. See postmortem
 migration_docs/Work Orders/work_order_34_soccer_domain_postmortem.md.
 """
 import sys
@@ -49,11 +39,10 @@ sys.path.insert(0, '/opt/airflow/project/airflow')
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
-from dag_db import fetch_all, fetch_one, execute, execute_many
-from agents.payload_codec import compress_json, decompress_json
+from dag_db import fetch_all, fetch_one, execute
+from agents.payload_codec import compress_json
 from agents.soccer_agents import (
     fetch_matches, fetch_match_details, fetch_match_events, parse_match_summary,
-    parse_match_lineup_data, parse_match_event_stats,
 )
 
 log = logging.getLogger(__name__)
@@ -79,8 +68,8 @@ ROLLING_WINDOW_FUTURE_DAYS = 60
 # hold no lineup or events yet, so fetching them daily for every
 # scheduled fixture in the next 60 days only burns API calls and adds
 # useless raw rows. A 1-day lookahead catches lineups published before
-# kickoff and matches kicking off late in the day. ingest_fixtures() and
-# parse_finished_match_details() are NOT affected.
+# kickoff and matches kicking off late in the day. ingest_fixtures() is
+# NOT affected.
 DETAIL_LOOKAHEAD_DAYS = 1
 
 
@@ -117,7 +106,7 @@ def _needs_backfill(comp: dict) -> bool:
     rolling window once the gap closes.
 
     Used only by ingest_fixtures() for the FIXTURES pull — unrelated to
-    the match-detail reprocessing window used by the other two tasks.
+    the match-detail refetch window used by ingest_match_details().
     """
     backfill = comp["backfill_from_date"]
     if not backfill:
@@ -136,7 +125,8 @@ def _needs_backfill(comp: dict) -> bool:
 def _store_raw(endpoint: str, fifa_competition_id, fifa_match_id, payload):
     # S1b: write ONLY the compressed copy. The legacy `payload` column is
     # now nullable and is left NULL for new rows (see SoccerRawPayload's
-    # docstring); readers go through _load_raw_payload().
+    # docstring); the match page reads it through
+    # domains/soccer/match_view.py::_load_latest_raw().
     execute(
         "INSERT INTO soccer_raw_payloads "
         "(endpoint, fifa_competition_id, fifa_match_id, payload_gz) "
@@ -145,32 +135,12 @@ def _store_raw(endpoint: str, fifa_competition_id, fifa_match_id, payload):
     )
 
 
-def _load_raw_payload(row: dict):
-    """
-    Returns the parsed payload for a soccer_raw_payloads row selected as
-    `payload_gz`. S1c: reads ONLY the compressed copy — the legacy
-    uncompressed column is no longer read. Raises ValueError if payload_gz
-    is NULL, so the caller's existing try/except logs it and skips that
-    match.
-    """
-    if row.get("payload_gz") is None:
-        raise ValueError(
-            "soccer_raw_payloads row has payload_gz IS NULL — "
-            "run backfill_raw_gz.py to fill it before parsing"
-        )
-    return decompress_json(row["payload_gz"])
-
-
 def _upsert_match(competition_row_id: int, parsed: dict):
     """
     Insert-or-update one match by its FIFA composite identity.
 
-    On UPDATE, details_fetched_at is cleared back to NULL whenever the
-    freshly-parsed status is anything other than 'finished' — keeping
-    that column's meaning unambiguous. It's now purely informational
-    (see SoccerMatch's docstring) rather than a processing gate, but
-    it's still confusing to leave a stale timestamp sitting on a match
-    that's gone back to 'scheduled' or similar.
+    On UPDATE, the match's team names and ids, scores, kickoff, status and
+    venue are overwritten with the freshly parsed values.
     """
     if not parsed["fifa_match_id"]:
         return
@@ -194,14 +164,13 @@ def _upsert_match(competition_row_id: int, parsed: dict):
             "UPDATE soccer_matches SET home_team_name=%s, away_team_name=%s, "
             "fifa_home_team_id=%s, fifa_away_team_id=%s, "
             "home_team_score=%s, away_team_score=%s, kickoff_at=%s, "
-            "fifa_match_status_code=%s, status_label=%s, venue_name=%s, "
-            "details_fetched_at = CASE WHEN %s = 'finished' THEN details_fetched_at ELSE NULL END "
+            "fifa_match_status_code=%s, status_label=%s, venue_name=%s "
             "WHERE id=%s",
             (parsed["home_team_name"], parsed["away_team_name"],
              parsed["fifa_home_team_id"], parsed["fifa_away_team_id"],
              parsed["home_team_score"], parsed["away_team_score"], kickoff_at,
              parsed["fifa_match_status_code"], parsed["status_label"],
-             parsed["venue_name"], parsed["status_label"], existing["id"]),
+             parsed["venue_name"], existing["id"]),
         )
     else:
         execute(
@@ -291,14 +260,13 @@ def ingest_match_details():
     backfilled matches that need at least one pull, without perpetually
     re-hitting FIFA for settled history forever.
 
-    This is the bounded, API-calling half of the redesign — see
-    parse_finished_match_details() for the unbounded, API-free half. The
-    split exists because a stale/incomplete snapshot (the real case that
-    motivated this: a penalty shootout still in progress when fetched)
-    can only be fixed by a FRESH fetch, not by re-parsing the same old
-    data — so re-fetching stays bounded to where it's actually likely to
-    matter (recent activity), while re-parsing, being free, doesn't need
-    to be.
+    This is the bounded, API-calling task: it only fetches and stores raw
+    payloads — nothing is parsed into other tables here (the match page
+    parses the latest stored payloads at request time). Re-fetching stays
+    bounded to where it's actually likely to matter (recent activity)
+    because a stale/incomplete snapshot (the real case that motivated
+    this: a penalty shootout still in progress when fetched) can only be
+    fixed by a FRESH fetch.
     """
     past_days, future_days = _get_window_days()
     today = date.today()
@@ -354,189 +322,7 @@ def ingest_match_details():
     )
 
 
-# ── TASK 3 — PARSE LINEUPS/GOALS/BOOKINGS/SUBS/COACHES/STATS (local, free) ───
-
-def parse_finished_match_details():
-    """
-    Parses whatever raw /live + /timelines payloads already exist in
-    soccer_raw_payloads into soccer_match_lineups / soccer_goals /
-    soccer_bookings / soccer_substitutions / soccer_coaches, plus derived
-    scalar fields on soccer_matches (formation, possession, attendance,
-    penalty scores, shots/corners/fouls/offsides).
-
-    REDESIGNED 2026-09-18 — now a FULL OVERWRITE, not insert-if-missing.
-    Every match whose kickoff falls within the current rolling window
-    gets its five normalized tables deleted and reinserted from the MOST
-    RECENT raw payload on every run, even if it already had rows.
-    Outside that window, a match is only (re)processed if it has never
-    been parsed at all (no soccer_match_lineups rows yet).
-
-    That second branch is what makes a full "clean slate" cheap: clear
-    the five normalized tables, and on the very next run EVERY match —
-    including years of backfilled history — becomes eligible for a fresh
-    parse pass, entirely from data already sitting in
-    soccer_raw_payloads. No new FIFA API calls needed for anything
-    outside the rolling window; see ingest_match_details() for the half
-    of this redesign that DOES call FIFA, and why that half stays
-    bounded while this one doesn't.
-
-    Safe to re-run if it ever partially fails: the DELETEs and INSERTs
-    for one match all go through a single execute_many() call, which
-    dag_db.py runs as one transaction, so a failure leaves that match's
-    normalized rows exactly as they were before this attempt (old data,
-    not half-deleted) — the guard picks it up again next run either way.
-    """
-    past_days, future_days = _get_window_days()
-    today = date.today()
-    window_start = today - timedelta(days=past_days)
-    window_end = today + timedelta(days=future_days)
-
-    pending = fetch_all(
-        """
-        SELECT id, fifa_competition_id, fifa_season_id, fifa_stage_id, fifa_match_id,
-               fifa_home_team_id, fifa_away_team_id
-        FROM soccer_matches
-        WHERE kickoff_at BETWEEN %s AND %s
-           OR NOT EXISTS (
-               SELECT 1 FROM soccer_match_lineups WHERE match_id = soccer_matches.id
-           )
-        """,
-        (window_start, window_end),
-    )
-
-    parsed_count = 0
-    for match in pending:
-        details_row = fetch_one(
-            "SELECT payload_gz "
-            "FROM soccer_raw_payloads "
-            "WHERE endpoint = 'match_details' AND fifa_match_id = %s "
-            "ORDER BY fetched_at DESC LIMIT 1",
-            (match["fifa_match_id"],),
-        )
-        if not details_row:
-            # No match_details payload captured yet for this match at
-            # all (ingest_match_details() hasn't run for it this cycle,
-            # or ever) — nothing to parse yet.
-            continue
-
-        try:
-            raw_details = _load_raw_payload(details_row)
-            parsed = parse_match_lineup_data(raw_details)
-        except Exception as exc:
-            log.error("Failed to parse match_details for %s: %s", match["fifa_match_id"], exc)
-            continue
-
-        # match_events is optional — a details payload can exist without
-        # a matching events payload (e.g. fetch_match_events() failed
-        # independently of fetch_match_details() succeeding). Missing
-        # event stats just come back NULL rather than blocking the rest
-        # of this match's parse.
-        event_stats = {
-            "shots_home": None, "shots_away": None,
-            "corners_home": None, "corners_away": None,
-            "fouls_home": None, "fouls_away": None,
-            "offsides_home": None, "offsides_away": None,
-        }
-        events_row = fetch_one(
-            "SELECT payload_gz "
-            "FROM soccer_raw_payloads "
-            "WHERE endpoint = 'match_events' AND fifa_match_id = %s "
-            "ORDER BY fetched_at DESC LIMIT 1",
-            (match["fifa_match_id"],),
-        )
-        if events_row:
-            try:
-                raw_events = _load_raw_payload(events_row)
-                event_stats = parse_match_event_stats(
-                    raw_events, match["fifa_home_team_id"], match["fifa_away_team_id"],
-                )
-            except Exception as exc:
-                log.error("Failed to parse match_events for %s: %s", match["fifa_match_id"], exc)
-
-        execute(
-            "UPDATE soccer_matches SET home_formation=%s, away_formation=%s, "
-            "possession_home=%s, possession_away=%s, attendance=%s, "
-            "home_penalty_score=%s, away_penalty_score=%s, "
-            "home_team_picture_url=%s, away_team_picture_url=%s, "
-            "shots_home=%s, shots_away=%s, corners_home=%s, corners_away=%s, "
-            "fouls_home=%s, fouls_away=%s, offsides_home=%s, offsides_away=%s, "
-            "details_fetched_at=%s "
-            "WHERE id=%s",
-            (parsed["home_formation"], parsed["away_formation"],
-             parsed["possession_home"], parsed["possession_away"], parsed["attendance"],
-             parsed["home_penalty_score"], parsed["away_penalty_score"],
-             parsed["home_team_picture_url"], parsed["away_team_picture_url"],
-             event_stats["shots_home"], event_stats["shots_away"],
-             event_stats["corners_home"], event_stats["corners_away"],
-             event_stats["fouls_home"], event_stats["fouls_away"],
-             event_stats["offsides_home"], event_stats["offsides_away"],
-             datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), match["id"]),
-        )
-
-        # Full overwrite: clear whatever's there (possibly a stale/
-        # incomplete snapshot from a previous run) before reinserting
-        # fresh rows, all in one transaction.
-        statements = [
-            ("DELETE FROM soccer_match_lineups WHERE match_id = %s", (match["id"],)),
-            ("DELETE FROM soccer_goals WHERE match_id = %s", (match["id"],)),
-            ("DELETE FROM soccer_bookings WHERE match_id = %s", (match["id"],)),
-            ("DELETE FROM soccer_substitutions WHERE match_id = %s", (match["id"],)),
-            ("DELETE FROM soccer_coaches WHERE match_id = %s", (match["id"],)),
-        ]
-        for row in parsed["lineups"]:
-            statements.append((
-                "INSERT INTO soccer_match_lineups "
-                "(match_id, team_side, fifa_player_id, shirt_number, player_name, "
-                "position_code, is_starter, is_captain, on_field_at_finish) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (match["id"], row["team_side"], row["fifa_player_id"], row["shirt_number"],
-                 row["player_name"], row["position_code"], row["is_starter"],
-                 row["is_captain"], row["on_field_at_finish"]),
-            ))
-        for row in parsed["goals"]:
-            statements.append((
-                "INSERT INTO soccer_goals "
-                "(match_id, team_side, fifa_player_id, fifa_assist_player_id, "
-                "minute_display, minute_numeric, period) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (match["id"], row["team_side"], row["fifa_player_id"], row["fifa_assist_player_id"],
-                 row["minute_display"], row["minute_numeric"], row["period"]),
-            ))
-        for row in parsed["bookings"]:
-            statements.append((
-                "INSERT INTO soccer_bookings "
-                "(match_id, team_side, fifa_player_id, card_type_code, "
-                "minute_display, minute_numeric, period, reason) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (match["id"], row["team_side"], row["fifa_player_id"], row["card_type_code"],
-                 row["minute_display"], row["minute_numeric"], row["period"], row["reason"]),
-            ))
-        for row in parsed["substitutions"]:
-            statements.append((
-                "INSERT INTO soccer_substitutions "
-                "(match_id, team_side, fifa_player_off_id, fifa_player_on_id, "
-                "player_off_name, player_on_name, minute_display, minute_numeric, period) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (match["id"], row["team_side"], row["fifa_player_off_id"], row["fifa_player_on_id"],
-                 row["player_off_name"], row["player_on_name"], row["minute_display"],
-                 row["minute_numeric"], row["period"]),
-            ))
-        for row in parsed["coaches"]:
-            statements.append((
-                "INSERT INTO soccer_coaches (match_id, team_side, fifa_coach_id, name, role_code) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (match["id"], row["team_side"], row["fifa_coach_id"], row["name"], row["role_code"]),
-            ))
-
-        execute_many(statements)
-        parsed_count += 1
-
-    log.info(
-        "Reprocessed lineup/event/stat data for %d/%d candidate matches (window: %s to %s)",
-        parsed_count, len(pending), window_start, window_end,
-    )
-
-
-# ── TASK 4 — PRUNE RAW PAYLOAD HISTORY (local, free) ──────────────────────────
+# ── TASK 3 — PRUNE RAW PAYLOAD HISTORY (local, free) ──────────────────────────
 
 RAW_PAYLOAD_RETENTION_COUNT = 3
 RAW_PAYLOAD_RETENTION_COUNT_MATCHES = 1
@@ -555,9 +341,9 @@ def prune_raw_payloads():
         RAW_PAYLOAD_RETENTION_COUNT (3).
 
     ADDED 2026-09-18: this table was growing without bound — every
-    reprocessing of a match added a new row instead of replacing the old
-    one, and the window-based full-overwrite reprocessing above makes
-    that WORSE, not better, since matches inside the rolling window now
+    refetch of a match added a new row instead of replacing the old one,
+    and ingest_match_details() re-fetching every match inside the rolling
+    window on each run makes that WORSE, not better, since those matches
     get refetched on every run instead of once ever.
 
     This PRUNES, it does not collapse to a single row per group for the
@@ -624,21 +410,6 @@ with DAG(
         task_id="ingest_match_details",
         python_callable=ingest_match_details,
     )
-
-    # Task 3 is parked as of S3 of the soccer raw-first migration: the match
-    # page now renders from the stored raw payloads, so the normalized child
-    # tables and derived soccer_matches columns no longer need refreshing.
-    # parse_finished_match_details() is still defined above and is unchanged.
-    # An operator left defined but unwired would still run as its own task,
-    # so the definition and the edge are kept here as comments instead.
-    # To re-enable, uncomment the operator, and swap in the edge below.
-    #
-    # lineups_task = PythonOperator(
-    #     task_id="parse_finished_match_details",
-    #     python_callable=parse_finished_match_details,
-    # )
-    #
-    # fixtures_task >> details_task >> lineups_task >> prune_task
 
     prune_task = PythonOperator(
         task_id="prune_raw_payloads",
