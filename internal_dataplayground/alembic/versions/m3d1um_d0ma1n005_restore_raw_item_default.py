@@ -1,13 +1,13 @@
 """restore medium_articles.raw_item server default ('') dropped by the 004 widening
 
 Revision ID: m3d1um_d0ma1n005
-Revises: b80965cfe3ac
+Revises: r3c0nc1l3_g4ps001
 Create Date: 2026-12-06
 
-⚠ down_revision assumes b80965cfe3ac (dynamic_categories) is your current single head. Before
+⚠ down_revision assumes r3c0nc1l3_g4ps001 is your current single head. Before
 applying this migration (run alembic inside the life_os_web container):
   1. Run `alembic heads`.
-  2. If it prints exactly one hash and it's b80965cfe3ac, apply as-is.
+  2. If it prints exactly one hash and it's r3c0nc1l3_g4ps001, apply as-is.
   3. If it prints a different single hash, change down_revision below to
      that hash.
   4. If it prints more than one, run
@@ -35,7 +35,7 @@ from alembic import op
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 revision: str = 'm3d1um_d0ma1n005'
-down_revision: Union[str, None] = 'b80965cfe3ac'  # ← verify per the note above
+down_revision: Union[str, None] = 'r3c0nc1l3_g4ps001'  # ← verify per the note above
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
