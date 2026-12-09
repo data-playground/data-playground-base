@@ -368,6 +368,13 @@
         if (desktopTpl && tbody) tbody.appendChild(desktopTpl.content.cloneNode(true));
         if (mobileTpl && mobileList) mobileList.appendChild(mobileTpl.content.cloneNode(true));
 
+        // HTMX 1.9 does not observe DOM mutations: rows inserted via
+        // cloneNode have hx-* attributes but no handlers until processed.
+        if (typeof htmx !== 'undefined') {
+            if (tbody) htmx.process(tbody);
+            if (mobileList) htmx.process(mobileList);
+        }
+
         currentCursor = meta ? (meta.dataset.nextCursor || null) : null;
         const totalCount = meta ? parseInt(meta.dataset.totalCount || '0', 10) : 0;
         const loadedNow = document.querySelectorAll('#jobs-table tbody tr').length;
