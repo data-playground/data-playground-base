@@ -18,7 +18,7 @@ and schema knowledge starts at `knowledge/index.md` (read it before exploring).
 - Regenerate schema knowledge: `docker compose exec web python scripts/gen_schema_knowledge.py`
 - Check it is current (CI/pre-commit): same command with `--check`
 - Mapper sanity check: `docker compose exec web python -c "import main; from sqlalchemy.orm import configure_mappers; configure_mappers()"`
-- Tests: TODO(you) — no test command known
+- Tests: only `domains/medium/tests/` and `airflow/dags/medium/tests/` exist. TODO(you): the command (pytest?)
 
 ## Layout
 - `domains/<name>/` — models.py, routers/, templates/, static/ (see `domains/CLAUDE.md`)
@@ -28,6 +28,12 @@ and schema knowledge starts at `knowledge/index.md` (read it before exploring).
 - `airflow/` — dags/, agents/, `dag_db.py` (see `airflow/CLAUDE.md`)
 - `alembic/`, `migration_docs/`, `knowledge/`, `scripts/`
 - Root `models.py` no longer exists. Import models from `domains.<name>.models`.
+- Root `templates/` and `static/` still hold shared pieces (`base.html`, `base.js`, `base.css`);
+  domain-specific files live under `domains/<name>/`.
+- Not code; never search or read: `mariadb_data/`, `db_backups/`, `ml_model_cache/`,
+  `airflow/logs/`, `__pycache__/`.
+- `migration_docs/`: read only `GOVERNANCE.md` and `00_MASTER_INDEX.md`. `Work Orders/`
+  and `Postmortem/` are history; open one only when asked.
 
 ## Hard rules
 - Every ORM class inherits `core.base_model.Base`, never a new `DeclarativeBase`.
